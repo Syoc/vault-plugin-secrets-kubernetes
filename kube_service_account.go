@@ -36,7 +36,9 @@ func (b *backend) kubeServiceAccount() *framework.Secret {
 func (b *backend) kubeTokenRevoke(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
 	client, err := b.getClient(ctx, req.Storage)
 	if err != nil {
-		return nil, err
+		b.Logger().Warn("could not get Kubernetes client during revocation; Kubernetes resources may need manual cleanup",
+			"error", err)
+		return nil, nil
 	}
 
 	namespace := req.Secret.InternalData["service_account_namespace"].(string)
@@ -67,5 +69,16 @@ func (b *backend) kubeTokenRevoke(ctx context.Context, req *logical.Request, d *
 		}
 	}
 
-	return nil, errs.ErrorOrNil()
+	if err := errs.ErrorOrNil(); err != nil {
+		// Kubernetes resources could not be deleted, but we must not block Vault from
+		// revoking the lease. Log a warning so operators can manually clean up orphaned
+		// resources using the label selector:
+		//   app.kubernetes.io/managed-by=HashiCorp-Vault
+		b.Logger().Warn("one or more Kubernetes resources could not be deleted during revocation; manual cleanup may be required",
+			"error", err,
+			"label_selector", "app.kubernetes.io/managed-by=HashiCorp-Vault",
+		)
+	}
+
+	return nil, nil
 }
